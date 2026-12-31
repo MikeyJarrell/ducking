@@ -1,12 +1,12 @@
 # Ducking: Status
 
-last-reviewed: 2026-12-30
+last-reviewed: 2026-12-31
 
 Finished. Version 2.0.0 is the current version, and no work is planned.
 
 | Part | Status |
 |---|---|
-| Web app | Live at [mikeyjarrell.com/ducking](https://mikeyjarrell.com/ducking) |
+| Web app | Retired on December 31, 2026 |
 | Mac app | Built with `scripts/make-app.sh` |
 | Python package | `ducking-core` 2.0.0, used by Backstory |
 

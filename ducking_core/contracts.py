@@ -1,8 +1,8 @@
 """Stable request, result, metadata, warning, and error contracts.
 
 The types in this module deliberately contain no web-application, database, or
-user concepts. Ducking's desktop app, web app, and Backstory can therefore use
-the same audio engine without sharing interface or persistence code.
+user concepts. Ducking's desktop app and Backstory can therefore use the
+same audio engine without sharing interface or persistence code.
 """
 
 from __future__ import annotations

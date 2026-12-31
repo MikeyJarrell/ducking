@@ -1,6 +1,6 @@
 """The whole job: two microphone recordings in, cleaned audio and a report out.
 
-The web app, the Mac app, the episode check, and the Backstory service all call
+The desktop app, the episode check, and the Backstory service all call
 `clean_pair`, so they give the same result.
 """
 
@@ -13,7 +13,7 @@ from . import engine
 from .contracts import NATURAL_CLEANUP, PODCAST_READY
 from .speech import SPEECH_SAMPLE_RATE, find_speech
 
-# The preset names shown in both apps.
+# The preset names shown in the app.
 PRESETS = {
     "Natural cleanup (recommended)": NATURAL_CLEANUP,
     "Podcast-ready": PODCAST_READY,
@@ -234,7 +234,7 @@ def _add_master(result, settings):
 
 
 # ============================================================
-# THE REPORT SHOWN IN BOTH APPS
+# THE REPORT SHOWN IN THE APP
 # ============================================================
 
 
