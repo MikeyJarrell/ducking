@@ -1,3 +1,21 @@
 [build-system]
-requires = ["setuptools>=68", "wheel"]
+requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
+
+[project]
+name = "ducking-core"
+version = "2.0.0"
+description = "Cleans up a two-microphone podcast by turning down the idle microphone"
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = ["numpy>=2.0", "onnxruntime>=1.20", "scipy>=1.14", "soundfile>=0.13"]
+
+[project.urls]
+Homepage = "https://mikeyjarrell.com/ducking"
+Repository = "https://github.com/MikeyJarrell/ducking"
+
+[tool.setuptools]
+packages = ["ducking_core"]
+
+[tool.setuptools.package-data]
+ducking_core = ["silero_vad.onnx", "SILERO_LICENSE"]
