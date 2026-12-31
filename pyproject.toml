@@ -8,10 +8,11 @@ version = "2.0.0"
 description = "Cleans up a two-microphone podcast by turning down the idle microphone"
 readme = "README.md"
 requires-python = ">=3.12"
+license = "MIT"
+license-files = ["LICENSE", "ducking_core/SILERO_LICENSE"]
 dependencies = ["numpy>=2.0", "onnxruntime>=1.20", "scipy>=1.14", "soundfile>=0.13"]
 
 [project.urls]
-Homepage = "https://mikeyjarrell.com/ducking"
 Repository = "https://github.com/MikeyJarrell/ducking"
 
 [tool.setuptools]
