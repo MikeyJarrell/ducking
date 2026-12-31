@@ -46,6 +46,18 @@ def to_mono(audio):
     return audio
 
 
+def to_one_channel(audio):
+    """Turn a stereo file of one microphone into one channel.
+
+    Some recorders put the voice on one side only. Averaging would then halve
+    the voice, so a side that is over 20 dB quieter than the other is dropped.
+    """
+    if audio.ndim == 1:
+        return audio
+    levels = np.array([rms_db(channel) for channel in audio.T])
+    return to_mono(audio[:, levels >= np.max(levels) - 20])
+
+
 def resample(audio, from_rate, to_rate):
     """Change the sample rate."""
     if from_rate == to_rate:
@@ -218,6 +230,11 @@ def build_envelopes(
     return envelope(owner == -1), envelope(owner == 1), detection
 
 
+def is_open(envelope):
+    """Mark the samples where a microphone is on, or closer to on than to ducked."""
+    return envelope >= (1.0 + np.min(envelope)) / 2
+
+
 def _level_change_db(before, after, mask, sr):
     """Compare two levels where the mask is true, or None for under a second."""
     if np.sum(mask) < sr:
@@ -225,20 +242,24 @@ def _level_change_db(before, after, mask, sr):
     return rms_db(after, mask) - rms_db(before, mask)
 
 
-def check_ducking(audio_a, audio_b, envelope_a, envelope_b, sr, duck_db):
-    """Confirm that ducking lowers the idle microphone and spares the active one."""
+def check_ducking(audio_a, audio_b, envelope_a, envelope_b, sr):
+    """Confirm that ducking lowers the idle microphone and spares the active one.
+
+    Each microphone must be turned down for at least a second in total, and
+    fully on for at least a second. Long fades may never reach the full depth.
+    """
     results = {"checks": {}}
     for label, audio, envelope in (
         ("a", audio_a, envelope_a),
         ("b", audio_b, envelope_b),
     ):
         ducked = apply_envelope(audio, envelope)
-        attenuation = _level_change_db(audio, ducked, envelope < 0.5, sr)
+        attenuation = _level_change_db(audio, ducked, ~is_open(envelope), sr)
         preserved = _level_change_db(audio, ducked, envelope > 0.99, sr)
         results[f"speaker_{label}_attenuation_db"] = attenuation
         results[f"speaker_{label}_preserved_change_db"] = preserved
         results["checks"][f"speaker_{label}_attenuated"] = (
-            attenuation is not None and attenuation <= min(-1.0, duck_db + 3.0)
+            attenuation is not None and attenuation < 0
         )
         results["checks"][f"speaker_{label}_preserved"] = (
             preserved is not None and abs(preserved) <= 0.25
@@ -399,7 +420,7 @@ def measure_lufs(audio, sr):
 
 def measure_speech_lufs(audio, sr, envelope):
     """Measure loudness only where this microphone is open."""
-    speech = to_mono(audio)[envelope > 0.5]
+    speech = to_mono(audio)[is_open(envelope)]
     return measure_lufs(speech, sr) if len(speech) >= 1024 else -70.0
 
 
@@ -423,7 +444,7 @@ def normalize_speech(audio, sr, target_lufs, envelope, ceiling_db=None):
         return audio  # There is too little speech to measure.
     gain_db = target_lufs - current
     if ceiling_db is not None:
-        speech = np.abs(to_mono(audio)[envelope > 0.5])
+        speech = np.abs(to_mono(audio)[is_open(envelope)])
         routine_peak = np.percentile(speech, 99.9)
         gain_db = min(gain_db, ceiling_db - 20 * np.log10(routine_peak + 1e-12))
     return apply_gain_db(audio, gain_db)
@@ -442,7 +463,7 @@ def check_stem(source, stem, sr, envelope, limiting, target_lufs=None):
         "output_lufs": lufs,
         "input_peak_db": peak_db(source),
         "output_peak_db": peak_db(stem),
-        "open_pct": float(np.mean(envelope > 0.5) * 100),
+        "open_pct": float(np.mean(is_open(envelope)) * 100),
         **limiting,
         "checks": {
             "valid samples": bool(np.all(np.isfinite(stem))),
@@ -459,8 +480,8 @@ def check_stem(source, stem, sr, envelope, limiting, target_lufs=None):
 def check_mix(stem_a, stem_b, envelope_a, envelope_b, sr):
     """Confirm that adding the tracks together keeps both people audible."""
     mix = to_mono(stem_a) + to_mono(stem_b)
-    alone_a = (envelope_a > 0.9) & (envelope_b < 0.5)
-    alone_b = (envelope_b > 0.9) & (envelope_a < 0.5)
+    alone_a = (envelope_a > 0.9) & ~is_open(envelope_b)
+    alone_b = (envelope_b > 0.9) & ~is_open(envelope_a)
     results = {"checks": {}, "alone_a": alone_a, "alone_b": alone_b}
     for label, stem, alone in (("a", stem_a, alone_a), ("b", stem_b, alone_b)):
         stem_level = rms_db(stem, alone)

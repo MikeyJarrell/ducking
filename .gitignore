@@ -3,6 +3,9 @@
 *.WAV
 *.mp3
 *.m4a
+*.aac
+*.flac
+*.ogg
 *.aif
 
 # Files that tools make.

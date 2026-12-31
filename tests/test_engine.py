@@ -53,12 +53,12 @@ class EnvelopeTests(unittest.TestCase):
     def test_ducking_is_measured(self):
         mic_a, mic_b = conversation()
         gain_a, gain_b, _ = envelopes(mic_a, mic_b)
-        result = engine.check_ducking(mic_a, mic_b, gain_a, gain_b, SR, -12)
+        result = engine.check_ducking(mic_a, mic_b, gain_a, gain_b, SR)
         self.assertTrue(result["passed"])
         self.assertAlmostEqual(result["speaker_a_attenuation_db"], -12, delta=0.5)
 
         wide_open = np.ones(len(mic_a), dtype=np.float32)
-        result = engine.check_ducking(mic_a, mic_b, wide_open, gain_b, SR, -12)
+        result = engine.check_ducking(mic_a, mic_b, wide_open, gain_b, SR)
         self.assertFalse(result["passed"])
 
 

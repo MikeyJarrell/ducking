@@ -45,6 +45,15 @@ class CleanedPair:
     # to inspect or repair by hand.
     problem: QualityError | None = None
 
+    @property
+    def passed(self):
+        """Say whether every step ran and every check passed."""
+        return (
+            self.problem is None
+            and self.ducking is not None
+            and all(all(report["checks"].values()) for report in self.stem_reports)
+        )
+
 
 def _failed(checks):
     """List the names of the checks that failed."""
@@ -85,10 +94,12 @@ def _duck(audio, mono, sr, settings):
             "files are different microphones from the same conversation.",
         )
     else:
-        ducking = engine.check_ducking(*audio, *envelopes, sr, settings.duck_db)
+        ducking = engine.check_ducking(*audio, *envelopes, sr)
         if not ducking["passed"]:
             problem = QualityError(
-                "ducking", "Turning down the idle microphone did not work as expected."
+                "ducking",
+                "With these settings, a microphone was never fully on or never "
+                "turned down for a whole second. Try a shorter fade.",
             )
     if problem:
         if settings.make_master:
@@ -102,8 +113,11 @@ def _duck(audio, mono, sr, settings):
 def _process_stem(audio, sr, envelope, settings, gain_db):
     """Run one microphone through the chosen steps, in order."""
     if settings.make_master:
-        audio = engine.remove_rumble(audio, sr)
-        target = engine.STEM_TARGET_LUFS
+        audio = engine.remove_rumble(engine.to_one_channel(audio), sr)
+        # A finished file quieter than usual gets quieter tracks, which need
+        # less limiting.
+        quieter = min(0.0, settings.target_lufs - PODCAST_READY.target_lufs)
+        target = engine.STEM_TARGET_LUFS + quieter
         ceiling = min(settings.true_peak_ceiling_db, engine.STEM_PEAK_CEILING_DB)
     else:
         target = settings.target_lufs - engine.TWO_CHANNEL_LU
@@ -144,10 +158,12 @@ def clean_pair(
     report = progress or (lambda percent, message: None)
     audio = (audio_a, audio_b)
     if len(audio_a) != len(audio_b):
-        seconds = abs(len(audio_a) - len(audio_b)) / sr
+        samples = abs(len(audio_a) - len(audio_b))
+        seconds = samples / sr
+        gap = f"{seconds:.2f} seconds" if seconds >= 0.01 else f"{samples} samples"
         raise QualityError(
             "input",
-            f"The files differ in length by {seconds:.2f} seconds. Export both "
+            f"The files differ in length by {gap}. Export both "
             "tracks with the same start and end points.",
         )
     if len(audio_a) == 0:
@@ -224,7 +240,13 @@ def _add_master(result, settings):
 
 def summarize(result):
     """Say in one or two sentences what happened."""
-    if result.ducking is None:
+    if result.ducking is None and result.detection["passed"]:
+        text = (
+            "The app identified both speakers, but with these settings it could not "
+            "turn the idle microphone down properly, so it left both microphones on. "
+            "Try a shorter fade."
+        )
+    elif result.ducking is None:
         text = (
             "The app could not tell the two speakers apart with confidence, so it "
             "did not turn either microphone down."

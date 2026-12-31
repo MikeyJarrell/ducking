@@ -31,10 +31,15 @@ def load_audio(source, name=None):
     compressed = suffix in (".m4a", ".aac")
     if compressed:
         source = _decode_with_ffmpeg(source, suffix)
-    with sf.SoundFile(source) as recording:
-        audio = recording.read(dtype="float32")
-        subtype = recording.subtype
-        sample_rate = recording.samplerate
+    try:
+        with sf.SoundFile(source) as recording:
+            audio = recording.read(dtype="float32")
+            subtype = recording.subtype
+            sample_rate = recording.samplerate
+    except sf.LibsndfileError:
+        raise ValueError(
+            "A recording could not be read. The file may be damaged or empty."
+        ) from None
     if subtype == "DOUBLE":
         subtype = "FLOAT"
     if compressed or (subtype not in BITS and subtype != "FLOAT"):
@@ -117,7 +122,9 @@ def output_names(name_a, name_b):
     """Name the two cleaned tracks, and the finished file (without an ending)."""
     stem_a, stem_b = Path(name_a).stem, Path(name_b).stem
     common = commonprefix([stem_a, stem_b]).rstrip(" _-")
-    if stem_a == stem_b:  # Same name from two folders: keep the files apart.
+    # The same name from two folders: keep the files apart. A Mac also treats
+    # "Mic" and "mic" as one name.
+    if stem_a.casefold() == stem_b.casefold():
         stem_a, stem_b = stem_a + "_A", stem_b + "_B"
     if len(common) < 3:
         common = "podcast"
@@ -144,7 +151,10 @@ def describe(sample_rate: int, audio: np.ndarray, subtype: str) -> AudioMetadata
 
 def _load_theme(path: Path, sample_rate: int, gain_db: float) -> np.ndarray:
     """Read a theme as two channels at the program's sample rate and level."""
-    audio, theme_rate = sf.read(path, dtype="float32", always_2d=True)
+    try:
+        audio, theme_rate = sf.read(path, dtype="float32", always_2d=True)
+    except sf.LibsndfileError:
+        raise ValueError("A theme file is missing or could not be read.") from None
     if audio.shape[1] == 1:
         audio = np.repeat(audio, 2, axis=1)
     return apply_gain_db(resample(audio[:, :2], theme_rate, sample_rate), gain_db)

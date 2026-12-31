@@ -77,7 +77,7 @@ def process(file_a, file_b, settings, gain_db):
         )
         del audio_a, audio_b  # An hour of audio takes a lot of memory.
         summary, table = summarize(cleaned), report_table(cleaned)
-        good = cleaned.problem is None and cleaned.ducking is not None
+        good = cleaned.passed
         master, stems, cleaned = cleaned.master, cleaned.stems, None
 
         bar.progress(90, text="Preparing the downloads...")

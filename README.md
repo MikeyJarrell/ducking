@@ -20,7 +20,7 @@ When two people record a podcast in one room with a microphone each, each microp
 3. Press Process, and download the results.
 4. Listen before you publish: several changes of speaker, a moment when both people talk, and the loudest and quietest parts. The app checks loudness and peaks, but it cannot hear whether an edit sounds natural.
 
-The web app takes recordings of up to an hour. It processes them on a Hugging Face server and does not keep them after you close the page. Use the app on your computer for a recording that must stay private.
+The web app takes recordings of up to an hour and 700 MB per file. It processes them on a Hugging Face server and does not keep them after you close the page. Use the app on your computer for a recording that must stay private.
 
 ## What Podcast-Ready Does
 
