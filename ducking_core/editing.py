@@ -104,6 +104,17 @@ def apply_identical_edits(
     crossfade_samples = round(crossfade_ms * sample_rate / 1000)
     edited_host = _join_with_crossfades(host, intervals, crossfade_samples)
     edited_guest = _join_with_crossfades(guest, intervals, crossfade_samples)
-    if len(edited_host) != len(edited_guest):
-        raise RuntimeError("Identical edits produced mismatched track lengths.")
     return edited_host, edited_guest
+
+
+def fade_edges(audio: np.ndarray, sample_rate: int, fade_ms: int = 10) -> np.ndarray:
+    """Fade the first and last instants, so a trimmed recording does not click."""
+    length = min(round(fade_ms * sample_rate / 1000), len(audio) // 2)
+    result = audio.copy()
+    if length:
+        ramp = np.linspace(0.0, 1.0, length, endpoint=False, dtype=np.float32)
+        if audio.ndim == 2:
+            ramp = ramp[:, np.newaxis]
+        result[:length] *= ramp
+        result[-length:] *= ramp[::-1]
+    return result

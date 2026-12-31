@@ -1,4 +1,4 @@
-"""Concrete implementation of the versioned Ducking audio-core contract."""
+"""The service that Backstory calls: a request with an edit plan in, files out."""
 
 from __future__ import annotations
 
@@ -6,6 +6,7 @@ from pathlib import Path
 
 import numpy as np
 
+from . import engine
 from .contracts import (
     CORE_API_VERSION,
     AudioMetadata,
@@ -14,7 +15,6 @@ from .contracts import (
     CoreWarning,
     OutputAsset,
     OutputKind,
-    ProcessingPreset,
     QualityMeasurements,
     RenderRequest,
     RenderResult,
@@ -22,450 +22,269 @@ from .contracts import (
     TrimSuggestion,
     WarningCode,
 )
-from .editing import apply_identical_edits
-from .engine import (
-    apply_limiter,
-    build_podcast_master,
-    build_validated_ducking_envelopes,
-    get_mono,
-    get_speech_regions,
-    load_vad_model,
-    load_wav,
-    measure_lufs,
-    measure_lufs_speech_only,
-    measure_true_peak,
-    mix_to_mono,
-    process_track,
-    resample_to_16k,
-    validate_ducking_stage,
-    validate_mix_stage,
-    validate_podcast_stem,
-)
-from .media import (
-    assemble_themed_program,
-    inspect_wav,
-    sha256_file,
-    write_derived_wav,
-)
+from .editing import apply_identical_edits, fade_edges
+from .media import add_themes, describe, load_audio, save_wav, sha256_file
+from .pipeline import QualityError, clean_pair
+from .speech import SPEECH_SAMPLE_RATE, find_speech
+
+ENGINE_VERSION = "2.0.0"
+
+# Which error code to report for each stage of the pipeline.
+STAGE_CODES = {
+    "input": CoreErrorCode.DECODE_FAILED,
+    "detection": CoreErrorCode.SPEAKER_DETECTION_FAILED,
+    "ducking": CoreErrorCode.DUCKING_GATE_FAILED,
+    "stem": CoreErrorCode.STEM_GATE_FAILED,
+    "mix": CoreErrorCode.MIX_GATE_FAILED,
+    "master": CoreErrorCode.MASTER_GATE_FAILED,
+}
+
+OUTPUT_NAMES = {
+    OutputKind.CLEANED_HOST: "host_cleaned.wav",
+    OutputKind.CLEANED_GUEST: "guest_cleaned.wav",
+    OutputKind.SPEECH_MASTER: "speech_master.wav",
+    OutputKind.PROGRAM_MASTER: "program_master.wav",
+}
 
 
-ENGINE_VERSION = "1.0.0"
+def _require(condition: bool, code: CoreErrorCode, message: str) -> None:
+    """Stop with a stable error code unless the condition is true."""
+    if not condition:
+        raise CoreProcessingError(code, message)
 
 
 class DuckingCore:
-    """Run immutable two-track requests without application-specific concepts."""
+    """Run two-track requests. It knows nothing about users or episodes."""
 
     api_version = CORE_API_VERSION
     engine_version = ENGINE_VERSION
 
-    def __init__(self) -> None:
-        self._vad_model = None
-        self._vad_helper = None
+    def _load(self, source: SourceAsset) -> tuple[AudioMetadata, np.ndarray]:
+        """Read one source and confirm that it is the file that was registered."""
+        _require(
+            source.path.is_file(),
+            CoreErrorCode.DECODE_FAILED,
+            "The source file could not be found.",
+        )
+        _require(
+            source.path.suffix.lower() == ".wav",
+            CoreErrorCode.UNSUPPORTED_FORMAT,
+            "Each source must be a WAV file.",
+        )
+        _require(
+            sha256_file(source.path) == source.sha256,
+            CoreErrorCode.DECODE_FAILED,
+            "The source checksum does not match the immutable asset record.",
+        )
+        try:
+            sample_rate, audio, subtype = load_audio(source.path)
+        except (OSError, RuntimeError, ValueError) as error:
+            raise CoreProcessingError(
+                CoreErrorCode.DECODE_FAILED, "The WAV source could not be decoded."
+            ) from error
+        metadata = describe(sample_rate, audio, subtype)
+        _require(
+            metadata.sample_count > 0,
+            CoreErrorCode.EMPTY_SOURCE,
+            "The source recording is empty.",
+        )
+        _require(
+            sample_rate in (44_100, 48_000),
+            CoreErrorCode.UNSUPPORTED_FORMAT,
+            "The source sample rate must be 44.1 or 48 kHz.",
+        )
+        _require(
+            metadata.channels == 1,
+            CoreErrorCode.UNSUPPORTED_FORMAT,
+            "Each source must contain one isolated microphone channel.",
+        )
+        _require(
+            metadata.finite_samples,
+            CoreErrorCode.DECODE_FAILED,
+            "The source contains non-finite audio samples.",
+        )
+        return metadata, audio
 
-    def _voice_detector(self):
-        if self._vad_model is None or self._vad_helper is None:
-            self._vad_model, self._vad_helper = load_vad_model()
-        return self._vad_model, self._vad_helper
+    def _load_pair(self, host: SourceAsset, guest: SourceAsset):
+        """Read both sources and confirm that they have the same length and rate."""
+        host_facts, host_audio = self._load(host)
+        guest_facts, guest_audio = self._load(guest)
+        _require(
+            host_facts.sample_rate_hz == guest_facts.sample_rate_hz
+            and host_facts.sample_count == guest_facts.sample_count,
+            CoreErrorCode.SOURCE_MISMATCH,
+            "The two microphone recordings are not synchronized.",
+        )
+        return (host_facts, guest_facts), (host_audio, guest_audio)
 
     def inspect(self, source: SourceAsset) -> AudioMetadata:
-        """Verify one immutable source and return decoded metadata."""
-        try:
-            if not source.path.is_file():
-                raise CoreProcessingError(
-                    CoreErrorCode.DECODE_FAILED,
-                    "The source file could not be found.",
-                )
-            if source.path.suffix.lower() != ".wav":
-                raise CoreProcessingError(
-                    CoreErrorCode.UNSUPPORTED_FORMAT,
-                    "The first core release accepts WAV sources only.",
-                )
-            if sha256_file(source.path) != source.sha256:
-                raise CoreProcessingError(
-                    CoreErrorCode.DECODE_FAILED,
-                    "The source checksum does not match the immutable asset record.",
-                )
-            metadata = inspect_wav(source.path)
-            if metadata.sample_count == 0:
-                raise CoreProcessingError(
-                    CoreErrorCode.EMPTY_SOURCE,
-                    "The source recording is empty.",
-                )
-            if metadata.sample_rate_hz not in (44_100, 48_000):
-                raise CoreProcessingError(
-                    CoreErrorCode.UNSUPPORTED_FORMAT,
-                    "The source sample rate must be 44.1 or 48 kHz.",
-                )
-            if metadata.channels != 1:
-                raise CoreProcessingError(
-                    CoreErrorCode.UNSUPPORTED_FORMAT,
-                    "Each source must contain one isolated microphone channel.",
-                )
-            if not metadata.finite_samples:
-                raise CoreProcessingError(
-                    CoreErrorCode.DECODE_FAILED,
-                    "The source contains non-finite audio samples.",
-                )
-            return metadata
-        except CoreProcessingError:
-            raise
-        except (OSError, ValueError) as error:
-            raise CoreProcessingError(
-                CoreErrorCode.DECODE_FAILED,
-                "The WAV source could not be decoded.",
-            ) from error
-
-    def _load_pair(
-        self, host: SourceAsset, guest: SourceAsset
-    ) -> tuple[
-        AudioMetadata, AudioMetadata, int, np.ndarray, np.ndarray, np.dtype, np.dtype
-    ]:
-        host_metadata = self.inspect(host)
-        guest_metadata = self.inspect(guest)
-        if (
-            host_metadata.sample_rate_hz != guest_metadata.sample_rate_hz
-            or host_metadata.sample_count != guest_metadata.sample_count
-        ):
-            raise CoreProcessingError(
-                CoreErrorCode.SOURCE_MISMATCH,
-                "The two microphone recordings are not synchronized.",
-            )
-        sample_rate, host_audio, host_dtype = load_wav(host.path)
-        _, guest_audio, guest_dtype = load_wav(guest.path)
-        return (
-            host_metadata,
-            guest_metadata,
-            sample_rate,
-            host_audio,
-            guest_audio,
-            host_dtype,
-            guest_dtype,
-        )
+        """Verify one source and return the facts about it."""
+        return self._load(source)[0]
 
     def suggest_trim(self, host: SourceAsset, guest: SourceAsset) -> TrimSuggestion:
-        """Suggest speech-bounded trim points without applying them."""
-        (
-            host_metadata,
-            _,
-            sample_rate,
-            host_audio,
-            guest_audio,
-            _,
-            _,
-        ) = self._load_pair(host, guest)
-        model, helper = self._voice_detector()
-        regions = []
-        for audio in (host_audio, guest_audio):
-            mono = get_mono(audio)
-            regions.extend(
-                get_speech_regions(
-                    model,
-                    helper,
-                    resample_to_16k(mono, sample_rate),
-                    threshold=0.5,
-                )
-            )
-        if not regions:
-            raise CoreProcessingError(
-                CoreErrorCode.SPEAKER_DETECTION_FAILED,
-                "No speech was detected, so trim points could not be suggested.",
-            )
-        start_ms = max(0, round(min(item["start"] for item in regions) / 16) - 500)
-        end_ms = min(
-            host_metadata.duration_ms,
-            round(max(item["end"] for item in regions) / 16) + 500,
+        """Suggest where the conversation starts and ends, without cutting."""
+        facts, tracks = self._load_pair(host, guest)
+        rate = facts[0].sample_rate_hz
+        regions = [
+            region
+            for audio in tracks
+            for region in find_speech(engine.resample(audio, rate, SPEECH_SAMPLE_RATE))
+        ]
+        _require(
+            bool(regions),
+            CoreErrorCode.SPEAKER_DETECTION_FAILED,
+            "No speech was detected, so trim points could not be suggested.",
         )
+        samples_per_ms = SPEECH_SAMPLE_RATE / 1000
+        first = round(min(start for start, _ in regions) / samples_per_ms)
+        last = round(max(end for _, end in regions) / samples_per_ms)
         return TrimSuggestion(
-            start_ms=start_ms,
-            end_ms=end_ms,
+            start_ms=max(0, first - 500),
+            end_ms=min(facts[0].duration_ms, last + 500),
             confidence=0.8,
-            reason="First and last detected speech across both microphone tracks, with padding.",
-        )
-
-    @staticmethod
-    def _engine_settings(
-        request: RenderRequest, *, gain_db: float
-    ) -> dict[str, object]:
-        settings = request.settings
-        podcast_ready = settings.preset is ProcessingPreset.PODCAST_READY_E
-        return {
-            "gain_enabled": gain_db != 0,
-            "gain_db": gain_db,
-            "comp_enabled": podcast_ready,
-            "comp_threshold": settings.compressor_threshold_db,
-            "comp_ratio": settings.compressor_ratio,
-            "comp_attack": settings.compressor_attack_ms,
-            "comp_release": settings.compressor_release_ms,
-            "lufs_enabled": podcast_ready,
-            "lufs_target": settings.master_target_lufs,
-            "limiter_enabled": podcast_ready,
-            "limiter_ceiling": settings.true_peak_ceiling_db,
-            "master_enabled": podcast_ready,
-        }
-
-    @staticmethod
-    def _output_asset(kind: OutputKind, path: Path) -> OutputAsset:
-        return OutputAsset(
-            kind=kind,
-            path=path,
-            sha256=sha256_file(path),
-            metadata=inspect_wav(path),
+            reason="First and last detected speech on either track, with padding.",
         )
 
     def render(self, request: RenderRequest) -> RenderResult:
-        """Apply edits and the tested Ducking chain, then write derived WAVs."""
+        """Apply the edits, clean and finish the audio, and write the files."""
         try:
-            (
-                host_metadata,
-                guest_metadata,
-                sample_rate,
-                host_audio,
-                guest_audio,
-                host_dtype,
-                guest_dtype,
-            ) = self._load_pair(request.host, request.guest)
-            host_audio, guest_audio = apply_identical_edits(
-                host_audio,
-                guest_audio,
-                sample_rate,
-                request.trim,
-                request.cuts,
-                crossfade_ms=request.settings.edit_crossfade_ms,
-            )
-
-            model, helper = self._voice_detector()
-            host_regions = get_speech_regions(
-                model,
-                helper,
-                resample_to_16k(get_mono(host_audio), sample_rate),
-                threshold=request.settings.vad_threshold,
-            )
-            guest_regions = get_speech_regions(
-                model,
-                helper,
-                resample_to_16k(get_mono(guest_audio), sample_rate),
-                threshold=request.settings.vad_threshold,
-            )
-            (
-                host_envelope,
-                guest_envelope,
-                detection,
-            ) = build_validated_ducking_envelopes(
-                get_mono(host_audio),
-                get_mono(guest_audio),
-                sample_rate,
-                host_regions,
-                guest_regions,
-                fade_ms=request.settings.fade_ms,
-                duck_db=request.settings.duck_db,
-                dominance_db=request.settings.dominance_db,
-                require_two_speakers=(
-                    request.settings.preset is ProcessingPreset.PODCAST_READY_E
-                ),
-            )
-            ducking_gate = validate_ducking_stage(
-                host_audio,
-                guest_audio,
-                host_envelope,
-                guest_envelope,
-                sample_rate,
-                request.settings.duck_db,
-            )
-            if not ducking_gate["passed"] and not detection["ducking_bypassed"]:
-                raise CoreProcessingError(
-                    CoreErrorCode.DUCKING_GATE_FAILED,
-                    "The inactive-microphone reduction failed its quality gate.",
-                )
-
-            host_result, host_limiter = process_track(
-                host_audio,
-                sample_rate,
-                host_envelope,
-                self._engine_settings(request, gain_db=request.host_gain_db),
-            )
-            guest_result, guest_limiter = process_track(
-                guest_audio,
-                sample_rate,
-                guest_envelope,
-                self._engine_settings(request, gain_db=request.guest_gain_db),
-            )
-
-            stem_checks = {
-                "host": validate_podcast_stem(
-                    host_audio, host_result, sample_rate, host_envelope, host_limiter
-                ),
-                "guest": validate_podcast_stem(
-                    guest_audio,
-                    guest_result,
-                    sample_rate,
-                    guest_envelope,
-                    guest_limiter,
-                ),
-            }
-            if request.settings.preset is ProcessingPreset.PODCAST_READY_E and not all(
-                all(checks.values()) for checks in stem_checks.values()
-            ):
-                raise CoreProcessingError(
-                    CoreErrorCode.STEM_GATE_FAILED,
-                    "A cleaned microphone stem failed its quality gate.",
-                )
-
-            mix_gate = validate_mix_stage(
-                host_result,
-                guest_result,
-                host_envelope,
-                guest_envelope,
-                sample_rate,
-            )
-            if (
-                request.settings.preset is ProcessingPreset.PODCAST_READY_E
-                and not mix_gate["passed"]
-            ):
-                raise CoreProcessingError(
-                    CoreErrorCode.MIX_GATE_FAILED,
-                    "Both speakers did not survive the unmastered sum.",
-                )
-
-            if request.settings.preset is ProcessingPreset.PODCAST_READY_E:
-                master, master_metrics = build_podcast_master(
-                    host_result,
-                    guest_result,
-                    sample_rate,
-                    target_lufs=request.settings.master_target_lufs,
-                    true_peak_ceiling_db=request.settings.true_peak_ceiling_db,
-                    speaker_a_mask=mix_gate["speaker_a_mask"],
-                    speaker_b_mask=mix_gate["speaker_b_mask"],
-                )
-            else:
-                master = mix_to_mono(host_result) + mix_to_mono(guest_result)
-                master, _ = apply_limiter(
-                    master,
-                    sample_rate,
-                    ceiling_db=request.settings.true_peak_ceiling_db,
-                    return_gain=True,
-                )
-                master_metrics = {
-                    "integrated_lufs": measure_lufs(master, sample_rate),
-                    "true_peak_db": 20 * np.log10(measure_true_peak(master) + 1e-12),
-                    "limited_over_1_pct": 0.0,
-                    "speaker_balance_db": 0.0,
-                    "checks": {"finite_audio": bool(np.all(np.isfinite(master)))},
-                }
-
-            program = None
-            if request.output.write_program_master:
-                if request.theme is None:
-                    raise CoreProcessingError(
-                        CoreErrorCode.INVALID_EDIT_PLAN,
-                        "A program master requires versioned theme assets.",
-                    )
-                if (
-                    request.intro_speech_anchor_ms is None
-                    or request.outro_final_word_anchor_ms is None
-                ):
-                    raise CoreProcessingError(
-                        CoreErrorCode.INVALID_EDIT_PLAN,
-                        "A themed program requires both confirmed speech anchors.",
-                    )
-                program = assemble_themed_program(
-                    master,
-                    sample_rate,
-                    request.theme,
-                    request.intro_speech_anchor_ms,
-                    request.outro_final_word_anchor_ms,
-                )
-
-            request.output.directory.mkdir(parents=True, exist_ok=True)
-            outputs: list[OutputAsset] = []
-            if request.output.write_cleaned_stems:
-                host_path = request.output.directory / "host_cleaned.wav"
-                guest_path = request.output.directory / "guest_cleaned.wav"
-                write_derived_wav(host_path, sample_rate, host_result, host_dtype)
-                write_derived_wav(guest_path, sample_rate, guest_result, guest_dtype)
-                outputs.extend(
-                    (
-                        self._output_asset(OutputKind.CLEANED_HOST, host_path),
-                        self._output_asset(OutputKind.CLEANED_GUEST, guest_path),
-                    )
-                )
-            if request.output.write_speech_master:
-                master_path = request.output.directory / "speech_master.wav"
-                write_derived_wav(master_path, sample_rate, master, np.dtype("float32"))
-                outputs.append(
-                    self._output_asset(OutputKind.SPEECH_MASTER, master_path)
-                )
-            final_audio = master
-            if program is not None:
-                program_path = request.output.directory / "program_master.wav"
-                write_derived_wav(
-                    program_path, sample_rate, program, np.dtype("float32")
-                )
-                outputs.append(
-                    self._output_asset(OutputKind.PROGRAM_MASTER, program_path)
-                )
-                final_audio = program
-
-            warnings = ()
-            if detection["ducking_bypassed"]:
-                warnings = (
-                    CoreWarning(
-                        WarningCode.DUCKING_BYPASSED,
-                        "Speaker separation was uncertain, so ducking was bypassed.",
-                    ),
-                )
-            checks = {
-                f"ducking_{name}": bool(value)
-                for name, value in ducking_gate["checks"].items()
-            }
-            checks.update(
-                {
-                    f"mix_{name}": bool(value)
-                    for name, value in mix_gate["checks"].items()
-                }
-            )
-            checks.update(
-                {
-                    f"master_{name}": bool(value)
-                    for name, value in master_metrics["checks"].items()
-                }
-            )
-            quality = QualityMeasurements(
-                integrated_lufs=float(measure_lufs(final_audio, sample_rate)),
-                true_peak_db=float(
-                    20 * np.log10(measure_true_peak(final_audio) + 1e-12)
-                ),
-                clipped_sample_count=int(np.sum(np.abs(final_audio) >= 1.0)),
-                host_speech_lufs=float(
-                    measure_lufs_speech_only(host_result, sample_rate, host_envelope)
-                ),
-                guest_speech_lufs=float(
-                    measure_lufs_speech_only(guest_result, sample_rate, guest_envelope)
-                ),
-                host_speech_coverage_pct=float(np.mean(host_envelope > 0.5) * 100),
-                guest_speech_coverage_pct=float(np.mean(guest_envelope > 0.5) * 100),
-                limiter_over_1_db_pct=float(master_metrics["limited_over_1_pct"]),
-                speaker_balance_db=float(master_metrics["speaker_balance_db"]),
-                duration_ms=round(len(final_audio) * 1000 / sample_rate),
-                checks=checks,
-            )
-            return RenderResult(
-                api_version=self.api_version,
-                engine_version=self.engine_version,
-                idempotency_key=request.idempotency_key,
-                sources=(host_metadata, guest_metadata),
-                outputs=tuple(outputs),
-                quality=quality,
-                warnings=warnings,
-            )
-        except CoreProcessingError:
-            raise
+            return self._render(request)
+        except QualityError as error:
+            raise CoreProcessingError(STAGE_CODES[error.stage], str(error)) from error
         except ValueError as error:
             raise CoreProcessingError(
-                CoreErrorCode.OUTPUT_FAILED,
-                "The audio render could not be completed safely.",
+                CoreErrorCode.INVALID_EDIT_PLAN, str(error)
             ) from error
         except OSError as error:
             raise CoreProcessingError(
-                CoreErrorCode.OUTPUT_FAILED,
-                "A derived audio file could not be written.",
+                CoreErrorCode.OUTPUT_FAILED, "An audio file could not be written."
             ) from error
+
+    def _render(self, request: RenderRequest) -> RenderResult:
+        wants_program = request.output.write_program_master
+        if wants_program and (
+            request.theme is None
+            or request.intro_speech_anchor_ms is None
+            or request.outro_final_word_anchor_ms is None
+        ):
+            raise ValueError(
+                "A program with music needs the themes and both speech anchors."
+            )
+
+        settings = request.settings
+        facts, tracks = self._load_pair(request.host, request.guest)
+        rate = facts[0].sample_rate_hz
+        tracks = apply_identical_edits(*tracks, rate, request.trim, request.cuts)
+        if request.trim is not None:
+            tracks = tuple(fade_edges(track, rate) for track in tracks)
+
+        cleaned = clean_pair(
+            *tracks, rate, settings, (request.host_gain_db, request.guest_gain_db)
+        )
+        if cleaned.problem:
+            raise cleaned.problem
+
+        master, report = cleaned.master, cleaned.master_report
+        if master is None:
+            # Natural cleanup has no finishing steps, so its speech file is the
+            # plain sum of the two tracks with its peaks protected.
+            mix = engine.to_mono(cleaned.stems[0]) + engine.to_mono(cleaned.stems[1])
+            mix, _ = engine.apply_limiter(mix, rate, settings.true_peak_ceiling_db)
+            master = np.repeat(mix[:, np.newaxis], 2, axis=1)
+            report = {
+                "integrated_lufs": engine.measure_lufs(master, rate),
+                "true_peak_db": engine.measure_true_peak_db(master),
+                "limited_over_1_pct": 0.0,
+                "checks": {},
+            }
+
+        checks = {}
+        for prefix, stage in (
+            ("ducking", cleaned.ducking),
+            ("host", cleaned.stem_reports[0]),
+            ("guest", cleaned.stem_reports[1]),
+            ("mix", cleaned.mix),
+            ("speech_master", report),
+        ):
+            for name, passed in (stage or {"checks": {}})["checks"].items():
+                checks[f"{prefix}: {name}"] = bool(passed)
+
+        final, balance = master, report.get("speaker_balance_db", 0.0)
+        if wants_program:
+            final, report = engine.finish_master(
+                add_themes(
+                    master,
+                    rate,
+                    request.theme,
+                    request.intro_speech_anchor_ms,
+                    request.outro_final_word_anchor_ms,
+                ),
+                rate,
+                settings.target_lufs,
+                settings.true_peak_ceiling_db,
+            )
+            if not report["passed"]:
+                failed = [name for name, ok in report["checks"].items() if not ok]
+                raise QualityError(
+                    "master", f"The program failed a check: {', '.join(failed)}."
+                )
+            checks.update(
+                {f"program: {name}": ok for name, ok in report["checks"].items()}
+            )
+
+        files = []
+        if request.output.write_cleaned_stems:
+            files += [
+                (OutputKind.CLEANED_HOST, cleaned.stems[0], facts[0].sample_format),
+                (OutputKind.CLEANED_GUEST, cleaned.stems[1], facts[1].sample_format),
+            ]
+        if request.output.write_speech_master:
+            files.append((OutputKind.SPEECH_MASTER, master, "PCM_24"))
+        if wants_program:
+            files.append((OutputKind.PROGRAM_MASTER, final, "PCM_24"))
+        request.output.directory.mkdir(parents=True, exist_ok=True)
+        outputs = tuple(
+            self._write(request.output.directory, rate, *file) for file in files
+        )
+
+        warnings = ()
+        if cleaned.ducking is None:
+            warnings = (
+                CoreWarning(
+                    WarningCode.DUCKING_BYPASSED,
+                    "Speaker separation was uncertain, so ducking was bypassed.",
+                ),
+            )
+        host, guest = cleaned.stem_reports
+        return RenderResult(
+            api_version=self.api_version,
+            engine_version=self.engine_version,
+            idempotency_key=request.idempotency_key,
+            sources=facts,
+            outputs=outputs,
+            quality=QualityMeasurements(
+                integrated_lufs=report["integrated_lufs"],
+                true_peak_db=report["true_peak_db"],
+                clipped_sample_count=int(np.sum(np.abs(final) >= 1.0)),
+                host_speech_lufs=host["output_lufs"],
+                guest_speech_lufs=guest["output_lufs"],
+                host_speech_coverage_pct=host["open_pct"],
+                guest_speech_coverage_pct=guest["open_pct"],
+                limiter_over_1_db_pct=report["limited_over_1_pct"],
+                speaker_balance_db=balance,
+                duration_ms=round(len(final) * 1000 / rate),
+                checks=checks,
+            ),
+            warnings=warnings,
+        )
+
+    @staticmethod
+    def _write(
+        directory: Path, rate: int, kind: OutputKind, audio: np.ndarray, subtype: str
+    ) -> OutputAsset:
+        """Write one WAV and describe it."""
+        path = directory / OUTPUT_NAMES[kind]
+        save_wav(path, rate, audio, subtype)
+        return OutputAsset(
+            kind, path, sha256_file(path), describe(rate, audio, subtype)
+        )

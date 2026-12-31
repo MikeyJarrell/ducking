@@ -1,8 +1,13 @@
-"""Versioned public boundary for Ducking's reusable audio engine."""
+"""Ducking's audio engine: cleans up a two-microphone conversation.
+
+Most callers need only `clean_pair`. `DuckingCore` adds edit plans, theme music,
+and stable error codes for the Backstory podcast app.
+"""
 
 from .contracts import (
     CORE_API_VERSION,
-    ENGINE_BASELINE_COMMIT,
+    NATURAL_CLEANUP,
+    PODCAST_READY,
     AudioCore,
     AudioMetadata,
     CoreErrorCode,
@@ -12,7 +17,6 @@ from .contracts import (
     OutputAsset,
     OutputKind,
     OutputTargets,
-    ProcessingPreset,
     ProcessingSettings,
     QualityMeasurements,
     RenderRequest,
@@ -24,22 +28,29 @@ from .contracts import (
     WarningCode,
     contract_to_dict,
 )
-from .service import DuckingCore, ENGINE_VERSION
+from .pipeline import CleanedPair, QualityError, clean_pair
+from .service import ENGINE_VERSION, DuckingCore
+
+__version__ = ENGINE_VERSION
 
 __all__ = [
     "CORE_API_VERSION",
-    "ENGINE_BASELINE_COMMIT",
+    "ENGINE_VERSION",
+    "NATURAL_CLEANUP",
+    "PODCAST_READY",
     "AudioCore",
     "AudioMetadata",
+    "CleanedPair",
     "CoreErrorCode",
     "CoreProcessingError",
     "CoreWarning",
+    "DuckingCore",
     "EditInterval",
     "OutputAsset",
     "OutputKind",
     "OutputTargets",
-    "ProcessingPreset",
     "ProcessingSettings",
+    "QualityError",
     "QualityMeasurements",
     "RenderRequest",
     "RenderResult",
@@ -48,7 +59,6 @@ __all__ = [
     "ThemeAssets",
     "TrimSuggestion",
     "WarningCode",
+    "clean_pair",
     "contract_to_dict",
-    "DuckingCore",
-    "ENGINE_VERSION",
 ]
