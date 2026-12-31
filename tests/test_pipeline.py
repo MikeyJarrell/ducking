@@ -5,6 +5,7 @@ import shutil
 import subprocess
 import tempfile
 import unittest
+from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
 
@@ -81,10 +82,42 @@ class PipelineTests(unittest.TestCase):
         self.assertEqual(result.stems[0].shape, tracks[0].shape)
         self.assertIsNotNone(clean_pair(*tracks, SR, PODCAST_READY).master)
 
+    def test_every_allowed_duck_level_and_fade_works(self):
+        for change in ({"duck_db": -1}, {"duck_db": -6}, {"duck_db": -40}):
+            for fade_ms in (10, 1000):
+                with self.subTest(**change, fade_ms=fade_ms):
+                    settings = replace(PODCAST_READY, fade_ms=fade_ms, **change)
+                    result = clean_pair(*conversation(), SR, settings)
+                    self.assertTrue(result.passed, summarize(result))
+
+    def test_a_voice_on_one_side_of_a_stereo_file(self):
+        mono = conversation()
+        tracks = [np.stack([mic, np.zeros_like(mic)], axis=1) for mic in mono]
+        one_sided = clean_pair(*tracks, SR, PODCAST_READY)
+        self.assertTrue(one_sided.passed, summarize(one_sided))
+        np.testing.assert_allclose(
+            one_sided.master, clean_pair(*mono, SR, PODCAST_READY).master, atol=1e-4
+        )
+
+    def test_a_quieter_target_makes_quieter_tracks(self):
+        settings = replace(PODCAST_READY, target_lufs=-20.0)
+        for report in clean_pair(*conversation(), SR, settings).stem_reports:
+            self.assertAlmostEqual(report["output_lufs"], -23, delta=0.5)
+
+    def test_a_failed_track_check_is_not_a_success(self):
+        result = clean_pair(*conversation(), SR, NATURAL_CLEANUP, (40.0, 40.0))
+        self.assertIsNone(result.problem)
+        self.assertFalse(result.passed)
+        self.assertIn("no clipping", summarize(result))
+
     def test_bad_input_is_explained(self):
         mic_a, mic_b = conversation()
         with self.assertRaisesRegex(QualityError, "differ in length by 1.00 seconds"):
             clean_pair(mic_a, mic_b[SR:], SR)
+        with self.assertRaisesRegex(QualityError, "by 5 samples"):
+            clean_pair(mic_a, mic_b[5:], SR)
+        with self.assertRaisesRegex(ValueError, "could not be read"):
+            media.load_audio(io.BytesIO(b"not audio"), "a.wav")
         damaged = mic_a.copy()
         damaged[5] = np.nan
         with self.assertRaisesRegex(QualityError, "damaged"):
@@ -136,6 +169,8 @@ class FileTests(unittest.TestCase):
         self.assertEqual(media.output_names("a.wav", "b.wav")[2], "podcast_mastered")
         same = media.output_names("one/mic.wav", "two/mic.wav")
         self.assertEqual(len(set(same)), 3)
+        same = media.output_names("one/Mic.wav", "two/mic.wav")
+        self.assertEqual(len({name.casefold() for name in same}), 3)
 
 
 if __name__ == "__main__":

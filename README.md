@@ -20,7 +20,7 @@ When two people record a podcast in one room with a microphone each, each microp
 3. Press Process, and download the results.
 4. Listen before you publish: several changes of speaker, a moment when both people talk, and the loudest and quietest parts. The app checks loudness and peaks, but it cannot hear whether an edit sounds natural.
 
-The web app takes recordings of up to an hour. It processes them on a Hugging Face server and does not keep them after you close the page. Use the app on your computer for a recording that must stay private.
+The web app takes recordings of up to an hour and 700 MB per file. It processes them on a Hugging Face server and does not keep them after you close the page. Use the app on your computer for a recording that must stay private.
 
 ## What Podcast-Ready Does
 
@@ -47,6 +47,7 @@ Change one setting at a time under Advanced settings, and compare at the same vo
 | A quiet speaker is turned down | Lower Dominance by 0.5 dB, then lower Speech threshold by 0.05 |
 | Noise is treated as speech | Raise Speech threshold by 0.05 |
 | A voice sounds flat | Raise the compressor’s threshold, or lower its ratio |
+| There is hiss behind the voices | Record at a higher level next time. The app raises a quiet recording’s noise along with its voices |
 | “Gentle limiting” fails | Lower the loudness target by 1, or repair the loudest moment by hand |
 | The app cannot tell the speakers apart | Check that the two files are different microphones, not two copies of one mix |
 
