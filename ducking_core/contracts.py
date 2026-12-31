@@ -13,8 +13,7 @@ from pathlib import Path
 from typing import Any, Protocol
 
 
-CORE_API_VERSION = "1.0.0"
-ENGINE_BASELINE_COMMIT = "ad883ce550b110ce3f414fc5e89fbf673e8a8e8a"
+CORE_API_VERSION = "2.0.0"
 
 
 class SourceRole(StrEnum):
@@ -22,13 +21,6 @@ class SourceRole(StrEnum):
 
     HOST = "host"
     GUEST = "guest"
-
-
-class ProcessingPreset(StrEnum):
-    """Named processing behavior whose settings are recorded on every render."""
-
-    NATURAL_CLEANUP = "natural_cleanup"
-    PODCAST_READY_E = "podcast_ready_e"
 
 
 class OutputKind(StrEnum):
@@ -44,8 +36,6 @@ class WarningCode(StrEnum):
     """Non-fatal conditions a caller must show or record."""
 
     DUCKING_BYPASSED = "ducking_bypassed"
-    INPUT_RESAMPLED = "input_resampled"
-    OUTPUT_TARGET_CONSTRAINED = "output_target_constrained"
 
 
 class CoreErrorCode(StrEnum):
@@ -111,41 +101,49 @@ class ThemeAssets:
 
 @dataclass(frozen=True, slots=True)
 class ProcessingSettings:
-    """Complete settings for the listening-selected Podcast-ready E pipeline."""
+    """Every setting a person can change. The defaults are Podcast-ready."""
 
-    preset: ProcessingPreset = ProcessingPreset.PODCAST_READY_E
+    # Finding the speaker and turning down the other microphone.
     vad_threshold: float = 0.5
     duck_db: float = -15.0
-    fade_ms: int = 150
+    fade_ms: float = 150
     dominance_db: float = 3.0
-    edit_crossfade_ms: int = 10
-    highpass_hz: float = 65.0
-    stem_precompression_lufs: float = -22.0
+    # Which finishing steps to run.
+    normalize: bool = True
+    compress: bool = True
+    limit: bool = True
+    make_master: bool = True
+    # How those steps behave.
+    target_lufs: float = -16.0  # Measured on a two-channel file.
+    true_peak_ceiling_db: float = -1.0
     compressor_threshold_db: float = -24.0
     compressor_ratio: float = 2.0
-    compressor_attack_ms: int = 10
-    compressor_release_ms: int = 150
-    stem_target_lufs: float = -19.0
-    stem_peak_ceiling_db: float = -3.0
-    stem_loudness_tolerance_lu: float = 2.0
-    stem_limiter_over_1_db_max_pct: float = 3.0
-    master_target_lufs: float = -18.0
-    true_peak_ceiling_db: float = -1.0
-    master_loudness_tolerance_lu: float = 1.0
-    master_limiter_over_1_db_max_pct: float = 1.0
-    speaker_balance_max_db: float = 3.0
+    compressor_attack_ms: float = 10
+    compressor_release_ms: float = 150
 
     def __post_init__(self) -> None:
-        if not 0.0 < self.vad_threshold < 1.0:
-            raise ValueError("The voice-detection threshold must be between 0 and 1.")
-        if self.fade_ms < 0:
-            raise ValueError("The fade duration cannot be negative.")
-        if self.edit_crossfade_ms < 0:
-            raise ValueError("The edit crossfade cannot be negative.")
-        if self.compressor_ratio < 1.0:
-            raise ValueError("The compressor ratio cannot be below 1:1.")
-        if self.compressor_attack_ms <= 0 or self.compressor_release_ms <= 0:
-            raise ValueError("Compressor timing must be positive.")
+        for label, value, low, high in (
+            ("Speech threshold", self.vad_threshold, 0.1, 0.9),
+            ("Duck level", self.duck_db, -40, -1),
+            ("Fade", self.fade_ms, 10, 1000),
+            ("Dominance", self.dominance_db, 0, 20),
+            ("Loudness target", self.target_lufs, -30, -10),
+            ("Peak ceiling", self.true_peak_ceiling_db, -12, 0),
+            ("Compressor threshold", self.compressor_threshold_db, -60, 0),
+            ("Compressor ratio", self.compressor_ratio, 1, 20),
+            ("Compressor attack", self.compressor_attack_ms, 1, 200),
+            ("Compressor release", self.compressor_release_ms, 10, 2000),
+        ):
+            if not low <= value <= high:
+                raise ValueError(f"{label} must be between {low} and {high}.")
+
+
+# The two presets. Natural cleanup turns down the idle microphone and does
+# nothing else to the voices.
+PODCAST_READY = ProcessingSettings()
+NATURAL_CLEANUP = ProcessingSettings(
+    duck_db=-12.0, normalize=False, compress=False, limit=False, make_master=False
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -174,7 +172,7 @@ class RenderRequest:
     host: SourceAsset
     guest: SourceAsset
     output: OutputTargets
-    settings: ProcessingSettings = ProcessingSettings()
+    settings: ProcessingSettings = PODCAST_READY
     trim: EditInterval | None = None
     cuts: tuple[EditInterval, ...] = ()
     host_gain_db: float = 0.0
@@ -333,14 +331,11 @@ class AudioCore(Protocol):
     api_version: str
     engine_version: str
 
-    def inspect(self, source: SourceAsset) -> AudioMetadata:
-        ...
+    def inspect(self, source: SourceAsset) -> AudioMetadata: ...
 
-    def suggest_trim(self, host: SourceAsset, guest: SourceAsset) -> TrimSuggestion:
-        ...
+    def suggest_trim(self, host: SourceAsset, guest: SourceAsset) -> TrimSuggestion: ...
 
-    def render(self, request: RenderRequest) -> RenderResult:
-        ...
+    def render(self, request: RenderRequest) -> RenderResult: ...
 
 
 def contract_to_dict(value: Any) -> Any:

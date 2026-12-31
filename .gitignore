@@ -1,14 +1,19 @@
-__pycache__/
-*.pyc
-.DS_Store
+# Recordings never go into this public repository.
 *.wav
 *.WAV
+*.mp3
+*.m4a
+*.aac
+*.flac
+*.ogg
+*.aif
+
+# Files that tools make.
+.DS_Store
+__pycache__/
+.mypy_cache/
+.ruff_cache/
+.venv/
 build/
 dist/
 *.egg-info/
-*.whl
-.venv-build/
-Ducking.icns
-.mypy_cache/
-.pytest_cache/
-.ruff_cache/

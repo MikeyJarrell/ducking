@@ -30,3 +30,11 @@ The README now explains every app control and every visible or batch-report meas
 - Added synchronized source-time edits, configurable crossfades, exact theme-marker assembly, media inspection, checksummed outputs, and the concrete `DuckingCore` contract implementation.
 - Passed 35 unit tests, built the Python 3.12 wheel, and passed all nine private Backstory episodes through the package-backed harness.
 - Compared the post-extraction report with the pinned baseline: loudness and true peak were identical, limiter percentages were identical, and the largest other change was less than 0.000009 dB.
+
+---
+
+## [2026-12-30 17:54] Version 2.0.0, a last review, and the project finished
+
+**Project(s):** ducking
+
+Mikey asked for a fresh look, any lessons from Backstory, a cleanup, and a final release. Version 2.0.0 has one processing path for both apps and Backstory, a finished file at the podcast standard, MP3 output, M4A input, and no PyTorch. PROJECT_INDEX.md lists the changes. An independent review then found settings that the app allowed but that always failed, and stereo files with the voice on one side, which could not be finished. Both work now. All nine archived episodes pass. The repository has no license, which is Mikey’s decision.

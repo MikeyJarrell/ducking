@@ -30,20 +30,19 @@ class CoreContractTests(unittest.TestCase):
         self.host = SourceAsset(Path("host.wav"), SourceRole.HOST, "host-checksum")
         self.guest = SourceAsset(Path("guest.wav"), SourceRole.GUEST, "guest-checksum")
 
-    def test_podcast_ready_defaults_match_validated_e_pipeline(self):
+    def test_podcast_ready_matches_the_validated_settings(self):
         settings = ProcessingSettings()
 
         self.assertEqual(settings.duck_db, -15.0)
         self.assertEqual(settings.fade_ms, 150)
         self.assertEqual(settings.dominance_db, 3.0)
-        self.assertEqual(settings.stem_precompression_lufs, -22.0)
         self.assertEqual(settings.compressor_ratio, 2.0)
-        self.assertEqual(settings.stem_target_lufs, -19.0)
-        self.assertEqual(settings.stem_limiter_over_1_db_max_pct, 3.0)
-        self.assertEqual(settings.master_target_lufs, -18.0)
+        self.assertEqual(settings.target_lufs, -16.0)
         self.assertEqual(settings.true_peak_ceiling_db, -1.0)
-        self.assertEqual(settings.master_limiter_over_1_db_max_pct, 1.0)
-        self.assertEqual(settings.speaker_balance_max_db, 3.0)
+
+    def test_settings_out_of_range_are_rejected(self):
+        with self.assertRaisesRegex(ValueError, "Fade must be between 10 and 1000"):
+            ProcessingSettings(fade_ms=5)
 
     def test_edit_intervals_are_half_open_and_nonempty(self):
         interval = EditInterval(1_000, 2_000)
@@ -116,7 +115,7 @@ class CoreContractTests(unittest.TestCase):
         serialized = contract_to_dict(request)
         encoded = json.dumps(serialized, sort_keys=True)
 
-        self.assertIn('"preset": "podcast_ready_e"', encoded)
+        self.assertIn('"target_lufs": -16.0', encoded)
         self.assertEqual(serialized["host"]["path"], "host.wav")
         self.assertEqual(serialized["cuts"][0], {"start_ms": 5_000, "end_ms": 6_000})
 
@@ -129,7 +128,7 @@ class CoreContractTests(unittest.TestCase):
 
     def test_result_rejects_a_different_api_version(self):
         with self.assertRaisesRegex(ValueError, "Unsupported core API version"):
-            self._result(api_version="2.0.0")
+            self._result(api_version="1.0.0")
 
     def test_result_and_error_are_json_safe(self):
         result = self._result()
@@ -151,7 +150,7 @@ class CoreContractTests(unittest.TestCase):
 
     def _quality(self, checks):
         return QualityMeasurements(
-            integrated_lufs=-18.05,
+            integrated_lufs=-16.05,
             true_peak_db=-1.2,
             clipped_sample_count=0,
             host_speech_lufs=-17.0,
@@ -174,7 +173,7 @@ class CoreContractTests(unittest.TestCase):
         )
         return RenderResult(
             api_version,
-            "ad883ce",
+            "2.0.0",
             "request-1",
             (metadata, metadata),
             (output,),
