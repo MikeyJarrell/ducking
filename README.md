@@ -2,9 +2,24 @@
 
 When two people record a podcast in one room with a microphone each, each microphone also picks up the other person. Played together, the two tracks sound like an echo. Ducking works out who is speaking at each moment and turns the other microphone down.
 
-**[Use it in your browser](https://mikeyjarrell.com/ducking).** There is nothing to install, and it is free.
+It runs on your computer, so recordings stay private. It is free.
 
-![The web app after cleaning a recording](docs/screenshot.png)
+## How to Install It
+
+You need [Python 3.12](https://www.python.org/downloads/) or newer. M4A and AAC files also need [FFmpeg](https://ffmpeg.org/).
+
+```bash
+git clone https://github.com/MikeyJarrell/ducking.git
+cd ducking
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt
+python ducking_app.py
+```
+
+On Windows, the fourth line is `.venv\Scripts\activate`.
+
+On a Mac with Python 3.12 from python.org, `scripts/make-app.sh` builds an ordinary app and puts it in the Applications folder.
 
 ## How to Use It
 
@@ -17,10 +32,8 @@ When two people record a podcast in one room with a microphone each, each microp
    | Podcast-ready | The same two tracks with the voices balanced, and one finished file as an MP3 and a WAV | You want an episode you can publish or add music to |
    | Custom | The two tracks, with the advanced settings you choose | You have a specific problem to fix |
 
-3. Press Process, and download the results.
+3. Choose a folder to save in, and press Process.
 4. Listen before you publish: several changes of speaker, a moment when both people talk, and the loudest and quietest parts. The app checks loudness and peaks, but it cannot hear whether an edit sounds natural.
-
-The web app takes recordings of up to an hour and 700 MB per file. It processes them on a Hugging Face server and does not keep them after you close the page. Use the app on your computer for a recording that must stay private.
 
 ## What Podcast-Ready Does
 
@@ -55,27 +68,6 @@ Change one setting at a time under Advanced settings, and compare at the same vo
 
 Ducking does not line up tracks that started at different times, separate two voices on one track, or remove reverb, hiss, or hum. It does not cut pauses or mistakes.
 
-## Run It on Your Computer
-
-You need [Python 3.12](https://www.python.org/downloads/) or newer. M4A and AAC files also need [FFmpeg](https://ffmpeg.org/).
-
-```bash
-git clone https://github.com/MikeyJarrell/ducking.git
-cd ducking
-python3 -m venv .venv
-source .venv/bin/activate
-pip install -r requirements.txt
-```
-
-On Windows, the fourth line is `.venv\Scripts\activate`. Then start the browser version or the desktop window:
-
-```bash
-streamlit run streamlit_app.py
-python ducking_app.py
-```
-
-On a Mac, `scripts/make-app.sh` builds an app and puts it in the Applications folder.
-
 ## Use It From Python
 
 ```python
@@ -94,10 +86,12 @@ else:
 ## For Developers
 
 - `ducking_core/` has all of the audio work. `pipeline.py` is the place to start.
-- `streamlit_app.py` is the web app, and `ducking_app.py` is the desktop app.
+- `ducking_app.py` is the window. It has no audio code.
 - `python -m unittest` runs the tests, which use made-up audio and take a few seconds.
 - `scripts/check_episodes.py FOLDER` runs Podcast-ready on real recordings and measures the results with FFmpeg.
 
-Speech detection uses [Silero VAD](https://github.com/snakers4/silero-vad) (MIT License). Its model is included, so the app works offline.
+## License
+
+Anyone may use, change, and share this code under the [MIT License](LICENSE), as long as the license and its copyright line stay with it. Speech detection uses [Silero VAD](https://github.com/snakers4/silero-vad), which has the same license. Its model is included, so the app works offline.
 
 Built by [Mikey Jarrell](https://mikeyjarrell.com) for [Backstory](https://podcasts.apple.com/us/podcast/backstory-how-research-papers-in-economics-get-made/id1718302730), a podcast about how economics papers get made.
