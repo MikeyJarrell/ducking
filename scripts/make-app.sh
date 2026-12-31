@@ -22,8 +22,8 @@ cd "$BUILD"
 
 echo "Installing the parts..."
 "$PYTHON" -m venv venv
-grep -v streamlit "$REPO/requirements.txt" > parts.txt
-venv/bin/pip install --quiet --disable-pip-version-check py2app setuptools -r parts.txt
+venv/bin/pip install --quiet --disable-pip-version-check py2app setuptools \
+    -r "$REPO/requirements.txt"
 
 echo "Making the icon..."
 mkdir Ducking.iconset

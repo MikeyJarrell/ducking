@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The Mac app. All of the audio work is in ducking_core."""
+"""The desktop app. All of the audio work is in ducking_core."""
 
 import queue
 import threading

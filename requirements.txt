@@ -1,6 +1,5 @@
-# Exact versions, so that rebuilding the web app never changes how it behaves.
+# Exact versions, so that a new install always works the same way.
 numpy==2.6.0
 onnxruntime==1.32.0
 scipy==1.18.1
 soundfile==0.14.0
-streamlit==1.69.0

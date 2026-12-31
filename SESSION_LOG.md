@@ -38,3 +38,11 @@ The README now explains every app control and every visible or batch-report meas
 **Project(s):** ducking
 
 Mikey asked for a fresh look, any lessons from Backstory, a cleanup, and a final release. Version 2.0.0 has one processing path for both apps and Backstory, a finished file at the podcast standard, MP3 output, M4A input, and no PyTorch. PROJECT_INDEX.md lists the changes. An independent review then found settings that the app allowed but that always failed, and stereo files with the voice on one side, which could not be finished. Both work now. All nine archived episodes pass. The repository has no license, which is Mikey’s decision.
+
+---
+
+## [2026-12-31 07:33] Web app retired and MIT License added
+
+**Project(s):** ducking
+
+Mikey said that anybody can use the code and that the web app can go. The code now has the MIT License. The web app’s code is gone from the repository, and its last version is at the tag `ducking-core-v2.0.0`. The Hugging Face app is paused and private, not deleted. The address mikeyjarrell.com/ducking goes to the GitHub repository. The desktop app and the audio code are unchanged.
